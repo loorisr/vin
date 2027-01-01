@@ -24,6 +24,8 @@
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3.5L9 5.5h6L16.5 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></symbol>
   <symbol id="i-glass" viewBox="0 0 24 24"><path class="wine" d="M6.3 8h11.4c.3 4-2 7-5.7 7S6 12 6.3 8z"/><path d="M7 3h10c1.800 7-.5 12-5 12S5.200 10 7 3zM12 15v6M8.500 21h7"/></symbol>
   <symbol id="i-flute" viewBox="0 0 24 24"><path class="wine" d="M9 7h6l-.4 5.500c-.2 2-1.200 3-2.600 3s-2.400-1-2.600-3z"/><path d="M8.800 2.500h6.400l-.6 10c-.2 2-1.200 3-2.600 3s-2.400-1-2.600-3zM12 15.500V21M9 21h6"/></symbol>
+  <symbol id="i-tumbler" viewBox="0 0 24 24"><path class="wine" d="M6 10h12l-.8 9.500H6.800z"/><path d="M5 4h14l-1.400 16.500H6.400zM13 10l3.500-8.500"/></symbol>
+  <symbol id="i-beer" viewBox="0 0 24 24"><path class="wine" d="M5.500 9h10v11h-10z"/><path d="M5 7h11v13.500H5zM16 10h2.500a1.500 1.500 0 0 1 1.500 1.500v4a1.500 1.500 0 0 1-1.500 1.500H16M5 7a2.500 2.500 0 0 1 2.500-3.500 3.500 3.500 0 0 1 6 0A2.500 2.500 0 0 1 16 7"/></symbol>
 </svg>
 
 <header class="top">
@@ -39,8 +41,9 @@
 <main id="view-cave">
   <h1 class="sr">Ma cave</h1>
   <input type="search" id="search" placeholder="Rechercher un vin" aria-label="Rechercher un vin" autocomplete="off" enterkeyhint="search">
-  <div class="chips" id="colors" role="group" aria-label="Filtrer par couleur"></div>
+  <div class="chips" id="colors" role="group" aria-label="Filtrer par catégorie"></div>
   <div class="chips" id="regions" role="group" aria-label="Filtrer par région"></div>
+  <button type="button" class="btn quiet" id="only" hidden></button>
   <p id="summary"></p>
   <ul id="list"></ul>
   <div id="empty" class="empty" hidden><strong></strong><span></span></div>
@@ -54,13 +57,22 @@
   </div>
   <div class="tiles" id="s-tiles"></div>
   <figure class="card">
-    <figcaption>Bouteilles par couleur</figcaption>
+    <figcaption>Bouteilles par catégorie</figcaption>
     <ul class="bars" id="s-colors"></ul>
   </figure>
   <figure class="card">
     <figcaption>Bouteilles par région</figcaption>
     <ul class="legend" id="s-legend" aria-label="Légende"></ul>
     <ul class="bars" id="s-regions"></ul>
+  </figure>
+  <figure class="card">
+    <figcaption>Bouteilles par millésime</figcaption>
+    <ul class="bars" id="s-vintages"></ul>
+  </figure>
+  <figure class="card">
+    <figcaption>Bouteilles par cépage</figcaption>
+    <p class="note">Un assemblage compte pour chacun de ses cépages.</p>
+    <ul class="bars" id="s-grapes"></ul>
   </figure>
   <p class="note">Un nombre de bouteilles corrigé dans la fiche d’un vin n’est pas compté comme une sortie. Les noms, couleurs et appellations proposés après un scan viennent d’<a href="https://fr.openfoodfacts.org" target="_blank" rel="noopener noreferrer">Open Food Facts</a>, et les prix d’<a href="https://prices.openfoodfacts.org" target="_blank" rel="noopener noreferrer">Open Prices</a>, sous licence <a href="https://opendatacommons.org/licenses/odbl/1.0/" target="_blank" rel="noopener noreferrer">ODbL</a>. Les notes viennent de <a href="https://wineapi.io" target="_blank" rel="noopener noreferrer">WineAPI</a> ou de vous.</p>
 </main>
@@ -118,7 +130,7 @@
 <!-- Fiche : entrée / sortie -->
 <dialog id="wine" class="sheet" aria-labelledby="w-name">
   <div class="sheet-head">
-    <span class="thumb big" id="w-thumb"><svg><use/></svg></span>
+    <button type="button" class="thumb big" id="w-thumb" aria-label="Agrandir la photo"><svg><use/></svg></button>
     <div>
       <h2 id="w-name"></h2>
       <p class="facts" id="w-facts"></p>
@@ -141,6 +153,12 @@
   <button type="button" class="btn quiet wide" id="w-edit">Modifier la fiche</button>
 </dialog>
 
+<!-- Photo en grand : toucher pour fermer -->
+<dialog id="photo" aria-label="Photo de la bouteille">
+  <button type="button" class="round" aria-label="Fermer la photo"><svg><use href="#i-close"/></svg></button>
+  <img id="photo-full" alt="">
+</dialog>
+
 <!-- Création / modification -->
 <dialog id="editor" class="sheet" aria-labelledby="e-title">
   <form id="e-form" novalidate>
@@ -149,7 +167,7 @@
       <button type="button" class="round" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button>
     </div>
     <label class="field">Nom<input id="e-name" maxlength="200" autocomplete="off" placeholder="Domaine, château, cuvée"></label>
-    <fieldset class="choice" id="e-colors"><legend>Couleur</legend></fieldset>
+    <fieldset class="choice" id="e-colors"><legend>Catégorie</legend></fieldset>
     <div class="pair">
       <label class="field">Millésime<input id="e-vintage" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="facultatif"></label>
       <label class="field">Bouteilles<input id="e-quantity" inputmode="numeric" autocomplete="off"></label>
@@ -158,14 +176,21 @@
       <label class="field">Prix d’une bouteille (€)<input id="e-price" inputmode="decimal" autocomplete="off" placeholder="facultatif"></label>
       <label class="field">Note sur 5<input id="e-rating" inputmode="decimal" autocomplete="off" placeholder="facultatif"></label>
     </div>
+    <label class="field">Alcool (% vol.)<input id="e-alcohol" inputmode="decimal" autocomplete="off" placeholder="facultatif"></label>
     <button type="button" class="btn quiet wide" id="e-quote">Chercher le prix et la note</button>
     <p class="hint" id="e-notes" role="status"></p>
+    <div class="photo-field">
+      <img id="e-photo-img" alt="Photo de la bouteille" hidden>
+      <label class="btn quiet"><svg><use href="#i-camera"/></svg><span id="e-photo-label"></span><input type="file" id="e-photo" accept="image/*"></label>
+      <button type="button" class="btn quiet danger" id="e-photo-remove">Retirer</button>
+    </div>
     <fieldset class="choice" id="e-opinion"><legend>Mon avis</legend></fieldset>
     <label class="field">Commentaire (facultatif)<textarea id="e-comment" rows="2" maxlength="1000" placeholder="Offert par, occasion, accord…"></textarea></label>
     <label class="field">Appellation (facultatif)<input id="e-appellation" list="e-appellations" maxlength="100" autocomplete="off" placeholder="Choisir ou écrire"></label>
     <datalist id="e-appellations"></datalist>
     <label class="field">Région (facultatif)<input id="e-region" list="e-regions" maxlength="60" autocomplete="off" placeholder="Choisir ou écrire"></label>
     <datalist id="e-regions"></datalist>
+    <label class="field">Cépages (facultatif)<input id="e-grapes" maxlength="200" autocomplete="off" placeholder="Séparés par des virgules"></label>
     <div class="field">
       <label for="e-barcode">Code-barres (facultatif)</label>
       <span class="with-button">

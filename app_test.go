@@ -141,10 +141,16 @@ func TestValidation(t *testing.T) {
 		{"name": "Chinon", "color": "rouge", "price": -1},
 		{"name": "Chinon", "color": "rouge", "rating": 5.1},
 		{"name": "Chinon", "color": "rouge", "opinion": 2},
+		{"name": "Chinon", "color": "rouge", "alcohol": 101},
+		{"name": "Chinon", "color": "rouge", "photo": 1},
+		{"name": "Chinon", "color": "rouge", "grapes": strings.Repeat("x", 201)},
 		{"name": "Chinon", "color": "rouge", "comment": strings.Repeat("é", 1001)},
 		{"name": "Chinon", "color": "rouge", "inconnu": 1},
 	} {
 		a.call("POST", "/api/wines", bad, 400, nil)
+	}
+	for _, color := range colors {
+		a.create(obj{"name": "x", "color": color})
 	}
 	w := a.create(obj{"name": "Chinon", "color": "rouge", "quantity": 3})
 	path := fmt.Sprintf("/api/wines/%d", w.ID)
@@ -171,6 +177,66 @@ func TestOpinionAndComment(t *testing.T) {
 	a.call("PATCH", path, obj{"opinion": 0, "comment": ""}, 200, &w)
 	if w.Opinion != 0 || w.Comment != "" {
 		t.Errorf("effacement : %+v", w)
+	}
+}
+
+func TestAlcoholAndPhoto(t *testing.T) {
+	a := newApp(t)
+	w := a.create(obj{"name": "Chinon", "color": "rouge", "alcohol": 12.54})
+	if w.Alcohol != 12.5 || w.Photo != 0 {
+		t.Errorf("création : %+v", w)
+	}
+	path := fmt.Sprintf("/api/wines/%d", w.ID)
+	send := func(path string, data []byte, wantStatus int) (w Wine) {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", a.url+path+"/photo", bytes.NewReader(data))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("envoi de la photo : statut %d, attendu %d", resp.StatusCode, wantStatus)
+		}
+		json.NewDecoder(resp.Body).Decode(&w)
+		return w
+	}
+	jpeg := []byte("\xff\xd8\xff\xe0 une photo")
+	a.call("GET", path+"/photo", nil, 404, nil)
+	send(path, []byte("<svg onload=alert(1)>"), 400)
+	send(path, nil, 400)
+	send(path, append(jpeg, make([]byte, maxPhoto)...), 400)
+	send("/api/wines/999", jpeg, 404)
+
+	first := send(path, jpeg, 200)
+	second := send(path, append(jpeg, '2'), 200)
+	if first.Photo == 0 || second.Photo <= first.Photo {
+		t.Errorf("versions %d puis %d", first.Photo, second.Photo)
+	}
+	// Modifier la fiche garde la photo.
+	a.call("PATCH", path, obj{"name": "Chinon Vieilles Vignes"}, 200, &w)
+	if w.Photo != second.Photo || w.Alcohol != 12.5 {
+		t.Errorf("après modification : %+v", w)
+	}
+	resp, err := http.Get(a.url + path + "/photo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if data, _ := io.ReadAll(resp.Body); !bytes.Equal(data, append(jpeg, '2')) || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Errorf("photo reçue : %q, %s", data, resp.Header.Get("Content-Type"))
+	}
+	a.call("DELETE", path+"/photo", nil, 200, &w)
+	if w.Photo != 0 {
+		t.Errorf("photo non retirée : %+v", w)
+	}
+	a.call("GET", path+"/photo", nil, 404, nil)
+
+	send(path, jpeg, 200)
+	a.call("DELETE", path, nil, 200, nil)
+	var left int
+	if err := a.api.store.db.QueryRow("SELECT COUNT(*) FROM photos").Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d photos sans vin, %v", left, err)
 	}
 }
 
@@ -202,7 +268,8 @@ func TestBarcodeSharedByVintages(t *testing.T) {
 func TestStats(t *testing.T) {
 	a := newApp(t)
 	ctx := context.Background()
-	a.create(obj{"name": "A", "color": "rouge", "region": "Bordeaux", "quantity": 6, "price": 12.499})
+	a.create(obj{"name": "A", "color": "rouge", "region": "Bordeaux", "quantity": 6, "price": 12.499, "vintage": 2019, "grapes": "merlot,  Cabernet Franc,Merlot,"})
+	a.create(obj{"name": "A", "color": "rouge", "region": "Bordeaux", "quantity": 1, "price": 10, "vintage": 2020})
 	b := a.create(obj{"name": "B", "color": "rouge", "region": "Bordeaux", "quantity": 3})
 	c := a.create(obj{"name": "C", "color": "blanc", "region": "Bordeaux", "quantity": 2})
 	d := a.create(obj{"name": "D", "color": "rose", "quantity": 1})
@@ -218,9 +285,11 @@ func TestStats(t *testing.T) {
 	var got []Stat
 	a.call("GET", "/api/stats", nil, 200, &got)
 	want := []Stat{
-		{"blanc", "Bordeaux", Count{1, 1}, Count{}, 0, 1},
-		{"rose", "", Count{}, Count{}, 0, 0}, // bue il y a plus d'un an
-		{"rouge", "Bordeaux", Count{1, 6}, Count{1, 3}, 75, 0},
+		{"blanc", "Bordeaux", 0, "", Count{1, 1}, Count{}, 0, 1},
+		{"rose", "", 0, "", Count{}, Count{}, 0, 0}, // bue il y a plus d'un an
+		{"rouge", "Bordeaux", 0, "", Count{}, Count{1, 3}, 0, 0},
+		{"rouge", "Bordeaux", 2019, "Merlot, Cabernet franc", Count{1, 6}, Count{}, 75, 0},
+		{"rouge", "Bordeaux", 2020, "", Count{1, 1}, Count{}, 10, 0},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("statistiques\n  %+v\nattendu\n  %+v", got, want)

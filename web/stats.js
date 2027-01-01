@@ -1,11 +1,11 @@
-// Écran Statistiques : les bouteilles par couleur, puis par région et couleur.
-import { $, COLORS, byName, dot, el, euros, number, plural, sum } from './format.js';
+// Écran Statistiques : les bouteilles par catégorie, région, millésime et cépage.
+import { $, COLORS, byName, dot, el, euros, grapesOf, number, plural, sum } from './format.js';
 
 const percent = (n) => `${n > 0 && n < 1 ? 'moins de 1' : Math.round(n)}\u00a0%`;
 
 // scope : « stock » (en cave) ou « drunk » (sorties depuis un an).
 export function renderStats(stats, scope, openFilter) {
-  const rows = stats.filter((s) => s[scope].bottles).map(({ color, region, [scope]: count }) => ({ color, region, ...count }));
+  const rows = stats.filter((s) => s[scope].bottles).map(({ color, region, vintage, grapes, [scope]: count }) => ({ color, region, vintage, grapes, ...count }));
   const bottles = (items) => sum(items, (r) => r.bottles);
   const total = bottles(rows);
   const wines = (items) => plural(sum(items, (r) => r.wines), 'vin');
@@ -36,20 +36,33 @@ export function renderStats(stats, scope, openFilter) {
     };
   }), none);
 
-  const regions = [...new Set(rows.map((r) => r.region))].map((region) => {
-    const items = rows.filter((r) => r.region === region);
-    const segments = items.map((r) => [r.color, r.bottles]).sort((a, b) => colors.indexOf(a[0]) - colors.indexOf(b[0]));
+  // Une barre par valeur de keys(r), partagée entre les catégories.
+  const group = (keys, label, target) => [...new Set(rows.flatMap(keys))].map((key) => {
+    const items = rows.filter((r) => keys(r).includes(key));
+    const segments = colors.map((color) => [color, bottles(items.filter((r) => r.color === color))]).filter(([, n]) => n);
     return {
-      region,
-      name: [region || 'Sans région'],
+      key,
+      name: [label(key)],
       value: bottles(items),
       segments,
       detail: segments.map(([color, n]) => `${COLORS[color]}\u00a0${number.format(n)}`).join(' · '),
-      onclick: clickable && (() => openFilter('', region)),
+      onclick: clickable && (() => openFilter('', ...target(key))),
     };
   });
-  regions.sort((a, b) => b.value - a.value || byName.compare(a.region, b.region));
-  bars($('s-regions'), regions, none);
+  const mostFirst = (a, b) => b.value - a.value || byName.compare(a.key, b.key);
+
+  bars($('s-regions'), group((r) => [r.region], (region) => region || 'Sans région', (region) => [region]).sort(mostFirst), none);
+
+  // Du plus ancien au plus récent, puis les vins sans millésime.
+  const year = (vintage) => (vintage ? String(vintage) : 'Sans millésime');
+  bars($('s-vintages'), group((r) => [r.vintage ?? 0], year, (vintage) => [null, { label: year(vintage), test: (w) => w.vintage === vintage }])
+    .sort((a, b) => !a.key - !b.key || a.key - b.key), none);
+
+  const grapes = (w) => (w.grapes ? grapesOf(w) : ['']);
+  const grape = (name) => name || 'Cépage non renseigné';
+  bars($('s-grapes'), group(grapes, grape, (name) => [null, { label: grape(name), test: (w) => grapes(w).includes(name) }])
+    .sort((a, b) => !a.key - !b.key || mostFirst(a, b)), none);
+
   $('s-legend').hidden = colors.length < 2;
   $('s-legend').replaceChildren(...colors.map((c) => el('li', '', dot(c), COLORS[c])));
 }

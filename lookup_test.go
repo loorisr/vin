@@ -32,6 +32,10 @@ func TestSuggest(t *testing.T) {
 			Suggestion{"Valestrel Côtes de Provence", "rose", "Provence", "Côtes de Provence"}},
 		{offProduct{NameFr: "Vin", Categories: []string{"en:wines", "en:burgundy-wines"}},
 			Suggestion{"Vin", "", "Bourgogne", "Bourgogne"}},
+		{offProduct{NameFr: "Bière blanche", Brands: "Hoegaarden", Categories: []string{"en:beers", "en:wheat-beers"}},
+			Suggestion{"Bière blanche Hoegaarden", "biere", "", ""}},
+		{offProduct{NameFr: "Vermouth blanc", Brands: "Martini"},
+			Suggestion{"Vermouth blanc Martini", "aperitif", "", ""}},
 	} {
 		if got := tt.product.suggest(); got == nil || *got != tt.want {
 			t.Errorf("%s\n  obtenu  %+v\n  attendu %+v", tt.product.NameFr+tt.product.Name, got, tt.want)

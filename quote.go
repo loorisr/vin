@@ -120,13 +120,14 @@ type apiWine struct {
 	Count   int     `json:"ratingsCount"`
 }
 
+// Ni les apéritifs ni les bières n'y figurent.
 var wineAPITypes = map[string]string{"rouge": "red", "rose": "rosé", "blanc": "white", "effervescent": "sparkling"}
 
 // findRating cherche la note de w, ou renvoie nil. La plupart des notes portent
 // sur une fiche commune à toutes les années : celle du bon millésime passe
 // devant si elle existe, et celle d'une autre année n'est jamais prise.
 func (l *Lookup) findRating(ctx context.Context, w Wine) (*apiWine, error) {
-	if l.wineAPIKey == "" || words(w.Name) == "" {
+	if l.wineAPIKey == "" || words(w.Name) == "" || (w.Color != "" && wineAPITypes[w.Color] == "") {
 		return nil, nil
 	}
 	var res struct {

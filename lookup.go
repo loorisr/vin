@@ -138,9 +138,12 @@ func (p *offProduct) name() string {
 	return strings.Trim(name, " -–,")
 }
 
-// Une étiquette ou un mot par couleur ; les bulles d'abord, car un champagne
-// est aussi classé blanc ou rosé.
+// Une étiquette ou un mot par catégorie ; la bière et les apéritifs d'abord (une
+// bière blanche n'est pas un vin blanc), puis les bulles, car un champagne est
+// aussi classé blanc ou rosé.
 var colorTags = []struct{ color, tags, words string }{
+	{"biere", "beers", "biere"},
+	{"aperitif", "aperitifs vermouths", "aperitif vermouth"},
 	{"effervescent", "sparkling-wines champagnes cremants", "champagne cremant mousseux petillant prosecco cava"},
 	{"rose", "rose-wines", "rose"},
 	{"rouge", "red-wines", "rouge"},

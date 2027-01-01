@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -19,10 +20,16 @@ const (
 	maxPrice    = 100_000
 	maxRating   = 5
 	maxComment  = 1000 // caractères, comme dans index.html
+	maxAlcohol  = 100
+	maxGrapes   = 200     // caractères, comme dans index.html
+	maxPhoto    = 2 << 20 // octets ; l'interface réduit les photos bien en dessous
 )
 
-// colors, dans le même ordre que COLORS dans format.js.
-var colors = []string{"rouge", "rose", "blanc", "effervescent"}
+// colors, dans le même ordre que COLORS dans format.js. Les deux dernières ne sont
+// pas des couleurs de vin, mais se rangent et se comptent de la même façon.
+var colors = []string{"rouge", "rose", "blanc", "effervescent", "aperitif", "biere"}
+
+var photoTypes = []string{"image/jpeg", "image/png", "image/webp"}
 
 const errBadQuantity = badRequest("nombre de bouteilles invalide")
 
@@ -58,6 +65,9 @@ func (a *API) routes(mux *http.ServeMux) {
 	handle("POST /api/wines", a.create)
 	handle("PATCH /api/wines/{id}", a.update)
 	handle("DELETE /api/wines/{id}", a.delete)
+	handle("PUT /api/wines/{id}/photo", a.setPhoto)
+	handle("DELETE /api/wines/{id}/photo", a.deletePhoto)
+	mux.HandleFunc("GET /api/wines/{id}/photo", a.photo)
 	handle("POST /api/wines/{id}/movements", a.move)
 	handle("DELETE /api/wines/{id}/movements/{movement}", a.undo)
 	handle("GET /api/barcodes/{code}", a.barcode)
@@ -76,7 +86,7 @@ func (a *API) create(r *http.Request) (any, error) {
 		return nil, badRequest("le nom est obligatoire")
 	}
 	if patch.Color == nil {
-		return nil, badRequest("la couleur est obligatoire")
+		return nil, badRequest("la catégorie est obligatoire")
 	}
 	if err := patch.normalize(); err != nil {
 		return nil, err
@@ -107,6 +117,51 @@ func (a *API) delete(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return struct{}{}, a.store.Delete(r.Context(), id)
+}
+
+// setPhoto reçoit l'image telle quelle dans le corps de la requête.
+func (a *API) setPhoto(r *http.Request) (any, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxPhoto))
+	if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+		return nil, badRequest("photo trop lourde (2 Mo maximum)")
+	}
+	if err != nil {
+		return nil, badRequest("photo reçue incomplète")
+	}
+	if !slices.Contains(photoTypes, http.DetectContentType(data)) {
+		return nil, badRequest("format de photo inconnu (JPEG, PNG ou WebP)")
+	}
+	return a.store.SetPhoto(r.Context(), id, data)
+}
+
+func (a *API) deletePhoto(r *http.Request) (any, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	return a.store.SetPhoto(r.Context(), id, nil)
+}
+
+// photo envoie l'image. Son adresse contient sa version (voir Wine.Photo) : elle
+// peut rester en cache.
+func (a *API) photo(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	data, err := a.store.Photo(r.Context(), id)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(data))
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Write(data)
 }
 
 func (a *API) move(r *http.Request) (any, error) {
@@ -203,11 +258,17 @@ func (patch *WinePatch) normalize() error {
 			return badRequest(f.error)
 		}
 	}
+	if patch.Grapes != nil {
+		*patch.Grapes = normalizeGrapes(*patch.Grapes)
+		if utf8.RuneCountInString(*patch.Grapes) > maxGrapes {
+			return badRequest("trop de cépages (200 caractères maximum)")
+		}
+	}
 	if patch.Name != nil && *patch.Name == "" {
 		return badRequest("le nom est obligatoire")
 	}
 	if patch.Color != nil && !slices.Contains(colors, *patch.Color) {
-		return badRequest("couleur inconnue")
+		return badRequest("catégorie inconnue")
 	}
 	if v := patch.Vintage; v != nil && *v != 0 && (*v < 1800 || *v > time.Now().Year()+1) {
 		return badRequest("millésime invalide")
@@ -223,6 +284,11 @@ func (patch *WinePatch) normalize() error {
 	if n := patch.Rating; n != nil {
 		if *n = math.Round(*n*10) / 10; *n < 0 || *n > maxRating {
 			return badRequest("la note va de 0 à 5")
+		}
+	}
+	if d := patch.Alcohol; d != nil {
+		if *d = math.Round(*d*10) / 10; *d < 0 || *d > maxAlcohol {
+			return badRequest("degré d'alcool invalide")
 		}
 	}
 	if o := patch.Opinion; o != nil && (*o < -1 || *o > 1) {
@@ -241,6 +307,21 @@ func (patch *WinePatch) normalize() error {
 		patch.Barcode = &code
 	}
 	return nil
+}
+
+// normalizeGrapes écrit « merlot,  cabernet franc » comme « Merlot, Cabernet
+// franc », sans doublon : chaque cépage n'a ainsi qu'une ligne dans les statistiques.
+func normalizeGrapes(s string) string {
+	var list, seen []string
+	for grape := range strings.SplitSeq(s, ",") {
+		grape = strings.Join(strings.Fields(grape), " ")
+		if key := words(grape); key != "" && !slices.Contains(seen, key) {
+			seen = append(seen, key)
+			first, size := utf8.DecodeRuneInString(grape)
+			list = append(list, string(unicode.ToUpper(first))+strings.ToLower(grape[size:]))
+		}
+	}
+	return strings.Join(list, ", ")
 }
 
 // normalizeBarcode supprime les espaces et ramène un UPC-A (12 chiffres) à son

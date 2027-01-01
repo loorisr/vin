@@ -1,18 +1,21 @@
 import { Scanner, decodePhoto, loadDecoder } from './scanner.js';
 import { renderStats } from './stats.js';
-import { $, COLORS, OPINIONS, button, byName, dot, el, euros, number, plural, sum } from './format.js';
+import { $, COLORS, GLASSES, OPINIONS, button, byName, dot, el, euros, fold, number, plural, sum } from './format.js';
 
 const wines = new Map();
 let loaded = false;
 let color = ''; // filtre : une couleur, « empty » pour les vins épuisés, ou vide pour tout
 let region = null; // filtre : une région, '' pour les vins sans région, ou null pour toutes
+let only = null; // filtre venu des statistiques (millésime ou cépage) : { label, test }
 const kept = new Set(); // vins vidés depuis la liste, laissés en place jusqu'au prochain filtre
 
 /* ---------- Outils ---------- */
 
 async function api(method, path, body) {
   const init = { method };
-  if (body) {
+  if (body instanceof Blob) {
+    init.body = body; // son type donne l'en-tête Content-Type
+  } else if (body) {
     init.body = JSON.stringify(body);
     init.headers = { 'Content-Type': 'application/json' };
   }
@@ -31,9 +34,6 @@ async function api(method, path, body) {
   return data;
 }
 
-// Sans accent, majuscule ni trait d'union : « cotes de provence » trouve « Côtes-de-Provence ».
-const fold = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[-’']/g, ' ').replace(/\s+/g, ' ').trim();
-
 // Nombre entier, ou NaN.
 const parseCount = (text) => (/^\d{1,6}$/.test(text.trim()) ? Number(text) : NaN);
 
@@ -49,11 +49,24 @@ const fullName = (w) => (w.vintage ? `${w.name} ${w.vintage}` : w.name);
 // La région n'est pas répétée si l'appellation porte le même nom.
 const origin = (w) => [...new Set([w.appellation, w.region])].filter(Boolean).join(' · ');
 
-const details = (w) => [w.price && euros(w.price), w.rating && `★\u00a0${decimal(w.rating)}`, OPINIONS[w.opinion]].filter(Boolean);
+const details = (w) => [w.price && euros(w.price), w.rating && `★\u00a0${decimal(w.rating)}`, w.alcohol && `${decimal(w.alcohol)}\u00a0% vol.`, OPINIONS[w.opinion]].filter(Boolean);
 
-function setGlass(thumb, w) {
+const photoURL = (w) => `/api/wines/${w.id}/photo?v=${w.photo}`;
+
+// La photo du vin ou, à défaut, un verre de sa couleur.
+function setThumb(thumb, w) {
+  let img = thumb.querySelector('img');
+  if (w.photo && !img) {
+    img = el('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.onerror = () => img.remove(); // hors ligne : le verre réapparaît
+    thumb.append(img);
+  }
+  if (!w.photo) img?.remove();
+  else if (img.getAttribute('src') !== photoURL(w)) img.src = photoURL(w);
   thumb.dataset.color = w.color;
-  thumb.querySelector('use').setAttribute('href', w.color === 'effervescent' ? '#i-flute' : '#i-glass');
+  thumb.querySelector('use').setAttribute('href', GLASSES[w.color] ?? '#i-glass');
 }
 
 let toastTimer;
@@ -114,7 +127,7 @@ function makeRow(id) {
 
 function fillRow(row, w) {
   row.classList.toggle('none', w.quantity === 0);
-  setGlass(row.querySelector('.thumb'), w);
+  setThumb(row.querySelector('.thumb'), w);
   row.querySelector('.name').replaceChildren(w.name, ...(w.vintage ? [' ', el('span', 'vintage', String(w.vintage))] : []));
   row.querySelector('.meta').textContent = origin(w) || COLORS[w.color];
   row.querySelector('.extra').textContent = details(w).join(' · ');
@@ -131,8 +144,8 @@ function render() {
   renderChips(inScope);
   const words = fold($('search').value).split(' ').filter(Boolean);
   const visible = inScope
-    .filter((w) => (!COLORS[color] || w.color === color) && (region === null || w.region === region))
-    .filter((w) => { const text = fold(`${fullName(w)} ${origin(w)} ${COLORS[w.color]} ${w.barcode} ${w.comment ?? ''}`); return words.every((word) => text.includes(word)); })
+    .filter((w) => (!COLORS[color] || w.color === color) && (region === null || w.region === region) && (!only || only.test(w)))
+    .filter((w) => { const text = fold(`${fullName(w)} ${origin(w)} ${COLORS[w.color]} ${w.barcode} ${w.grapes ?? ''} ${w.comment ?? ''}`); return words.every((word) => text.includes(word)); })
     .sort((a, b) => byName.compare(a.name, b.name) || a.vintage - b.vintage || a.id - b.id);
 
   const nodes = visible.map((w) => {
@@ -168,6 +181,9 @@ function renderChips(inScope) {
   if (!used.includes(region)) region = null;
   $('regions').hidden = used.length < 2;
   chips($('regions'), [[null, 'Partout'], ...used.map((r) => [r, r || 'Sans région'])], region, (value) => setFilter(color, value));
+  $('only').hidden = !only;
+  $('only').textContent = only ? `${only.label} ✕` : '';
+  $('only').ariaLabel = only ? `Retirer le filtre ${only.label}` : '';
 }
 
 function chips(box, options, selected, choose) {
@@ -187,6 +203,8 @@ function setFilter(newColor, newRegion) {
   kept.clear();
   render();
 }
+
+$('only').onclick = () => { only = null; kept.clear(); render(); };
 
 function remember(w) {
   wines.set(w.id, w);
@@ -257,8 +275,9 @@ async function loadStats() {
   }
 }
 
-function openFilter(newColor, newRegion) {
+function openFilter(newColor, newRegion, newOnly = null) {
   $('search').value = '';
+  only = newOnly;
   setFilter(newColor, newRegion);
   location.hash = '#cave';
 }
@@ -287,11 +306,12 @@ let current; // vin affiché
 
 function fillWine() {
   $('w-name').textContent = fullName(current);
-  $('w-facts').textContent = [COLORS[current.color], origin(current), ...details(current)].filter(Boolean).join(' · ');
+  $('w-facts').textContent = [COLORS[current.color], origin(current), current.grapes, ...details(current)].filter(Boolean).join(' · ');
   $('w-comment').textContent = current.comment ?? '';
   $('w-comment').hidden = !current.comment;
   $('w-qty').textContent = plural(current.quantity, 'bouteille');
-  setGlass($('w-thumb'), current);
+  setThumb($('w-thumb'), current);
+  $('w-thumb').disabled = !current.photo;
   fillAmount();
 }
 
@@ -317,6 +337,13 @@ function openWine(w, mode) {
   (mode === 'out' ? $('w-out') : $('w-in')).focus({ preventScroll: true });
   return closed;
 }
+
+$('w-thumb').onclick = () => {
+  $('photo-full').src = photoURL(current);
+  $('photo-full').alt = `Étiquette de ${fullName(current)}`;
+  show($('photo'));
+};
+$('photo').onclick = () => $('photo').close();
 
 async function submitMove(sign) {
   const n = parseCount($('w-amount').value);
@@ -359,12 +386,13 @@ $('w-edit').onclick = async () => {
 
 /* ---------- Création / modification ---------- */
 
-// Le même vin d'une autre année : le prix, la note, l'avis et le commentaire
-// changent avec le millésime.
-const sibling = ({ id, vintage, quantity, price, rating, opinion, comment, ...w }) => w;
+// Le même vin d'une autre année : le prix, la note, l'avis, le commentaire, le
+// degré et l'étiquette changent avec le millésime.
+const sibling = ({ id, vintage, quantity, price, rating, opinion, comment, alcohol, photo, ...w }) => w;
 
 let editing; // vin modifié, ou null pour une création
 let saved; // vin enregistré avant la fermeture du panneau
+let newPhoto; // Blob à envoyer, null pour retirer la photo, undefined pour ne rien changer
 const appellations = new Map(); // nom simplifié → [appellation, région]
 const regions = new Set();
 
@@ -399,6 +427,10 @@ async function openEditor(w) {
   $('e-quantity').value = String(w.quantity ?? 1);
   $('e-price').value = priceText(w.price);
   $('e-rating').value = decimal(w.rating);
+  $('e-alcohol').value = decimal(w.alcohol);
+  $('e-grapes').value = w.grapes ?? '';
+  newPhoto = undefined;
+  showPhoto(w.photo ? photoURL(w) : '');
   $('e-notes').textContent = '';
   $('e-form').elements.opinion.value = String(w.opinion ?? 0);
   $('e-comment').value = w.comment ?? '';
@@ -414,6 +446,43 @@ async function openEditor(w) {
   await closed;
   return saved;
 }
+
+function showPhoto(src) {
+  const img = $('e-photo-img');
+  if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+  if (src) img.src = src;
+  else img.removeAttribute('src');
+  img.hidden = $('e-photo-remove').hidden = !src;
+  $('e-photo-label').textContent = src ? 'Changer la photo' : 'Ajouter une photo';
+}
+
+// Une photo de téléphone pèse plusieurs Mo : 1000 pixels suffisent pour lire une
+// étiquette. Le passage par un canvas retire aussi la position GPS.
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = el('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', .82));
+  if (!blob) throw new Error('image vide');
+  return blob;
+}
+
+$('e-photo').onchange = async (e) => {
+  const [file] = e.target.files;
+  e.target.value = '';
+  if (!file) return;
+  try {
+    newPhoto = await shrink(file);
+    showPhoto(URL.createObjectURL(newPhoto));
+  } catch {
+    $('e-error').textContent = 'Cette photo est illisible, essayez-en une autre.';
+  }
+};
+$('e-photo-remove').onclick = () => { newPhoto = null; showPhoto(''); };
 
 // Ne remplit que les champs vides, et dit toujours d'où viennent les valeurs.
 $('e-quote').onclick = async () => {
@@ -455,7 +524,7 @@ $('e-form').onsubmit = async (e) => {
   const fail = (field, message) => { $('e-error').textContent = message; field.focus(); };
   const form = e.target.elements;
   if (!$('e-name').value.trim()) return fail($('e-name'), 'Donnez un nom au vin.');
-  if (!form.color.value) return fail(form.color[0], 'Choisissez la couleur.');
+  if (!form.color.value) return fail(form.color[0], 'Choisissez la catégorie.');
   const vintage = $('e-vintage').value.trim();
   if (vintage && !/^\d{4}$/.test(vintage)) return fail($('e-vintage'), 'Indiquez l’année sur quatre chiffres, par exemple 2019.');
   const quantity = parseCount($('e-quantity').value);
@@ -464,6 +533,8 @@ $('e-form').onsubmit = async (e) => {
   if (Number.isNaN(price)) return fail($('e-price'), 'Indiquez le prix en euros, par exemple 12,50.');
   const rating = parseDecimal($('e-rating').value);
   if (!(rating <= 5)) return fail($('e-rating'), 'Indiquez une note de 0 à 5, par exemple 3,8.');
+  const alcohol = parseDecimal($('e-alcohol').value.replace('%', ''));
+  if (!(alcohol <= 100)) return fail($('e-alcohol'), 'Indiquez le degré d’alcool, par exemple 12,5.');
 
   const body = {
     name: $('e-name').value,
@@ -474,6 +545,8 @@ $('e-form').onsubmit = async (e) => {
     barcode: $('e-barcode').value,
     price,
     rating,
+    alcohol,
+    grapes: $('e-grapes').value,
     opinion: Number(form.opinion.value),
     comment: $('e-comment').value,
   };
@@ -485,6 +558,10 @@ $('e-form').onsubmit = async (e) => {
   $('e-error').textContent = '';
   try {
     saved = remember(await (editing ? api('PATCH', `/api/wines/${editing.id}`, body) : api('POST', '/api/wines', body)));
+    // Si l'envoi de la photo échoue, « Enregistrer » ne doit pas créer le vin deux fois.
+    editing = saved;
+    if (newPhoto) saved = remember(await api('PUT', `/api/wines/${saved.id}/photo`, newPhoto));
+    else if (newPhoto === null && saved.photo) saved = remember(await api('DELETE', `/api/wines/${saved.id}/photo`));
     $('editor').close();
     toast(`${fullName(saved)} : ${plural(saved.quantity, 'bouteille')} en cave`);
   } catch (err) {

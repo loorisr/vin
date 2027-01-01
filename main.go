@@ -83,7 +83,7 @@ func newHandler(api *API) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "+
-			"object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+			"img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		mux.ServeHTTP(w, r)
 	}))
 }

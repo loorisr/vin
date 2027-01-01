@@ -41,7 +41,11 @@ CREATE TABLE IF NOT EXISTS movements (
 	correction INTEGER NOT NULL, -- quantité corrigée dans la fiche : ni entrée, ni bouteille bue
 	created_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS movements_wine ON movements(wine_id, id);`
+CREATE INDEX IF NOT EXISTS movements_wine ON movements(wine_id, id);
+CREATE TABLE IF NOT EXISTS photos (
+	wine_id INTEGER PRIMARY KEY REFERENCES wines(id) ON DELETE CASCADE,
+	data    BLOB NOT NULL
+);`
 
 // addedColumns complète la table wines, y compris celle d'une cave créée par une
 // version précédente. Chaque colonne a une valeur par défaut pour les vins déjà
@@ -49,6 +53,9 @@ CREATE INDEX IF NOT EXISTS movements_wine ON movements(wine_id, id);`
 var addedColumns = []struct{ name, definition string }{
 	{"opinion", "INTEGER NOT NULL DEFAULT 0"}, // avis personnel : 1 aimé, -1 pas aimé, 0 sans avis
 	{"comment", "TEXT NOT NULL DEFAULT ''"},
+	{"alcohol", "REAL NOT NULL DEFAULT 0"},  // % vol., 0 si inconnu
+	{"grapes", "TEXT NOT NULL DEFAULT ''"},  // cépages séparés par « , »
+	{"photo", "INTEGER NOT NULL DEFAULT 0"}, // version de la photo, voir Wine
 }
 
 type Wine struct {
@@ -66,6 +73,12 @@ type Wine struct {
 
 	Opinion int    `json:"opinion"` // avis personnel : 1 aimé, -1 pas aimé, 0 sans avis
 	Comment string `json:"comment"`
+
+	Alcohol float64 `json:"alcohol"` // % vol., 0 si inconnu
+	Grapes  string  `json:"grapes"`  // cépages séparés par « , », vide si inconnus
+	// Version de la photo, 0 s'il n'y en a pas. Elle change avec la photo : son
+	// adresse aussi, et les téléphones peuvent donc la garder en cache.
+	Photo int64 `json:"photo"`
 }
 
 // WinePatch ne modifie que les champs non nil.
@@ -83,14 +96,20 @@ type WinePatch struct {
 
 	Opinion *int    `json:"opinion"`
 	Comment *string `json:"comment"`
+
+	Alcohol *float64 `json:"alcohol"`
+	Grapes  *string  `json:"grapes"`
 }
 
-// Stat compte les bouteilles d'une couleur dans une région.
+// Stat compte les bouteilles de même catégorie, région, millésime et cépages :
+// l'interface les additionne selon le graphique.
 type Stat struct {
-	Color  string `json:"color"`
-	Region string `json:"region"`
-	Stock  Count  `json:"stock"`
-	Drunk  Count  `json:"drunk"` // depuis un an
+	Color   string `json:"color"`
+	Region  string `json:"region"`
+	Vintage int    `json:"vintage"` // 0 : sans millésime
+	Grapes  string `json:"grapes"`
+	Stock   Count  `json:"stock"`
+	Drunk   Count  `json:"drunk"` // depuis un an
 
 	Value    float64 `json:"value"`    // euros en cave
 	Unpriced int     `json:"unpriced"` // vins en cave dont le prix est inconnu
@@ -140,11 +159,11 @@ func migrate(db *sql.DB) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-const selectWine = "SELECT id, barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment FROM wines "
+const selectWine = "SELECT id, barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment, alcohol, grapes, photo FROM wines "
 
 func scanWine(row interface{ Scan(...any) error }) (Wine, error) {
 	var w Wine
-	err := row.Scan(&w.ID, &w.Barcode, &w.Name, &w.Color, &w.Region, &w.Appellation, &w.Vintage, &w.Quantity, &w.Price, &w.Rating, &w.Opinion, &w.Comment)
+	err := row.Scan(&w.ID, &w.Barcode, &w.Name, &w.Color, &w.Region, &w.Appellation, &w.Vintage, &w.Quantity, &w.Price, &w.Rating, &w.Opinion, &w.Comment, &w.Alcohol, &w.Grapes, &w.Photo)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
 	}
@@ -184,8 +203,8 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Wine, e
 func (s *Store) Create(ctx context.Context, w Wine) (Wine, error) {
 	return s.inTx(ctx, func(tx *sql.Tx) (int64, error) {
 		res, err := tx.ExecContext(ctx,
-			"INSERT INTO wines (barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment)
+			"INSERT INTO wines (barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment, alcohol, grapes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment, w.Alcohol, w.Grapes)
 		if err != nil {
 			return 0, duplicateErr(err)
 		}
@@ -207,8 +226,8 @@ func (s *Store) Update(ctx context.Context, id int64, patch WinePatch) (Wine, er
 		w := before
 		patch.apply(&w)
 		_, err = tx.ExecContext(ctx,
-			"UPDATE wines SET barcode = ?, name = ?, color = ?, region = ?, appellation = ?, vintage = ?, quantity = ?, price = ?, rating = ?, opinion = ?, comment = ? WHERE id = ?",
-			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment, id)
+			"UPDATE wines SET barcode = ?, name = ?, color = ?, region = ?, appellation = ?, vintage = ?, quantity = ?, price = ?, rating = ?, opinion = ?, comment = ?, alcohol = ?, grapes = ? WHERE id = ?",
+			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment, w.Alcohol, w.Grapes, id)
 		if err != nil {
 			return 0, duplicateErr(err)
 		}
@@ -267,6 +286,37 @@ func (s *Store) Undo(ctx context.Context, id, movement int64) (Wine, error) {
 	})
 }
 
+// SetPhoto remplace la photo du vin, ou la retire si data est vide.
+func (s *Store) SetPhoto(ctx context.Context, id int64, data []byte) (Wine, error) {
+	return s.inTx(ctx, func(tx *sql.Tx) (int64, error) {
+		w, err := getWine(ctx, tx, id)
+		if err != nil {
+			return 0, err
+		}
+		var version int64
+		if len(data) == 0 {
+			_, err = tx.ExecContext(ctx, "DELETE FROM photos WHERE wine_id = ?", id)
+		} else {
+			version = max(time.Now().UnixMilli(), w.Photo+1)
+			_, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO photos (wine_id, data) VALUES (?, ?)", id, data)
+		}
+		if err != nil {
+			return 0, err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE wines SET photo = ? WHERE id = ?", version, id)
+		return id, err
+	})
+}
+
+func (s *Store) Photo(ctx context.Context, id int64) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRowContext(ctx, "SELECT data FROM photos WHERE wine_id = ?", id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errNotFound
+	}
+	return data, err
+}
+
 // Delete efface le vin et ses mouvements, y compris des statistiques.
 func (s *Store) Delete(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, "DELETE FROM wines WHERE id = ?", id)
@@ -282,13 +332,13 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 // Stats compte ce qui est en cave et ce qui en est sorti depuis since.
 func (s *Store) Stats(ctx context.Context, since time.Time) ([]Stat, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT color, region, COUNT(*) FILTER (WHERE quantity > 0), SUM(quantity), COUNT(bottles), COALESCE(SUM(bottles), 0),
+SELECT color, region, vintage, grapes, COUNT(*) FILTER (WHERE quantity > 0), SUM(quantity), COUNT(bottles), COALESCE(SUM(bottles), 0),
 	round(SUM(quantity * price), 2), COUNT(*) FILTER (WHERE quantity > 0 AND price = 0)
 FROM wines LEFT JOIN (
 	SELECT wine_id, -SUM(delta) AS bottles FROM movements
 	WHERE delta < 0 AND NOT correction AND created_at >= ? GROUP BY wine_id
 ) ON wine_id = wines.id
-GROUP BY color, region ORDER BY color, region`, since.Unix())
+GROUP BY color, region, vintage, grapes ORDER BY color, region, vintage, grapes`, since.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +346,7 @@ GROUP BY color, region ORDER BY color, region`, since.Unix())
 	list := []Stat{}
 	for rows.Next() {
 		var st Stat
-		if err := rows.Scan(&st.Color, &st.Region, &st.Stock.Wines, &st.Stock.Bottles, &st.Drunk.Wines, &st.Drunk.Bottles, &st.Value, &st.Unpriced); err != nil {
+		if err := rows.Scan(&st.Color, &st.Region, &st.Vintage, &st.Grapes, &st.Stock.Wines, &st.Stock.Bottles, &st.Drunk.Wines, &st.Drunk.Bottles, &st.Value, &st.Unpriced); err != nil {
 			return nil, err
 		}
 		list = append(list, st)
@@ -344,6 +394,8 @@ func (patch WinePatch) apply(w *Wine) {
 	set(&w.Rating, patch.Rating)
 	set(&w.Opinion, patch.Opinion)
 	set(&w.Comment, patch.Comment)
+	set(&w.Alcohol, patch.Alcohol)
+	set(&w.Grapes, patch.Grapes)
 }
 
 func set[T any](field, value *T) {

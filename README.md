@@ -3,10 +3,10 @@
 Application pour suivre les bouteilles de sa cave à vin, depuis un téléphone. C'est la petite sœur de [suivi-stocks](https://github.com/loorisr/suivi-stocks), réduite à l'essentiel.
 
 - **Entrées et sorties** en scannant le code-barres, ou à la main avec les boutons − et + de la liste. Un mouvement s'annule d'une touche.
-- **Fiche** : nom, couleur, millésime, appellation, région, prix, note et code-barres.
+- **Fiche** : nom, catégorie (rouge, rosé, blanc, effervescent, apéritif ou bière), millésime, appellation, région, prix, note, degré d'alcool, cépages, photo et code-barres.
 - **Avis personnel** : aimé ou pas aimé, et un commentaire libre (qui a offert la bouteille, par exemple). La recherche porte aussi sur les commentaires.
-- **Préremplissage** du nom, de la couleur, de l'appellation et de la région après un scan, grâce à [Open Food Facts](https://fr.openfoodfacts.org).
-- **Statistiques** par couleur et par région : ce qui est en cave et sa valeur, ou ce qui en est sorti depuis un an.
+- **Préremplissage** du nom, de la catégorie, de l'appellation et de la région après un scan, grâce à [Open Food Facts](https://fr.openfoodfacts.org).
+- **Statistiques** par catégorie, région, millésime et cépage : ce qui est en cave et sa valeur, ou ce qui en est sorti depuis un an.
 - **PWA** installable sur Android et iPhone. Hors ligne, les dernières quantités restent consultables.
 
 Un seul binaire en pur Go (sans CGO, SQLite compris) dans une image `scratch`, pour amd64, arm64 et arm/v7.
@@ -69,10 +69,15 @@ La plupart des notes valent pour tous les millésimes d'un vin : c'est alors ind
 
 Vivino n'a pas d'API publique, et celle de Wine-Searcher est payante (plusieurs centaines de dollars par mois).
 
+## Photos
+
+La photo se prend ou se choisit dans la fiche. Le téléphone la réduit à 1000 pixels avant de l'envoyer (environ 150 Ko), ce qui retire aussi sa position GPS. Elle est enregistrée dans `cave.db`, et donc sauvegardée avec le reste, et reste visible hors ligne une fois affichée.
+
 ## Statistiques
 
 - Une bouteille sortie compte comme telle pendant un an. « Annuler » efface le mouvement, et donc la sortie.
 - Un nombre de bouteilles corrigé dans la fiche n'est ni une entrée, ni une sortie.
+- Un assemblage compte pour chacun de ses cépages : leur total dépasse donc le nombre de bouteilles.
 - Supprimer un vin l'efface aussi des statistiques. Pour un vin fini, laissez-le à zéro : il passe dans « Épuisés ».
 
 ## Développer
