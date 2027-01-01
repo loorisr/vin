@@ -1,0 +1,54 @@
+services:
+  app:
+    image: ghcr.io/loorisr/vin:latest
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      # 8081 pour cohabiter avec suivi-stocks, qui occupe 8080
+      - "${PORT:-8081}:8080"
+    volumes:
+      - data:/data
+    environment:
+      # "off" pour ne jamais interroger Open Food Facts après un scan
+      OPENFOODFACTS: ${OPENFOODFACTS:-on}
+      # E-mail joint aux requêtes, comme le demande Open Food Facts (à mettre dans .env)
+      OPENFOODFACTS_CONTACT: ${OPENFOODFACTS_CONTACT:-}
+      # Facultatif : clé gratuite de https://wineapi.io pour chercher les notes (à mettre dans .env)
+      WINEAPI_KEY: ${WINEAPI_KEY:-}
+
+  # HTTPS, nécessaire à la caméra et à l'installation sur téléphone.
+  # Inutile si vous avez déjà un reverse proxy.
+  # SITE=cave.example.com docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE: ${SITE:-localhost}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - caddy:/data
+
+configs:
+  caddyfile:
+    content: |
+      {
+        # une adresse IP n'est pas annoncée par le navigateur (SNI)
+        default_sni {$$SITE}
+      }
+      {$$SITE} {
+        encode
+        reverse_proxy app:8080
+      }
+
+volumes:
+  data:
+  caddy:
