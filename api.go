@@ -176,7 +176,7 @@ func (a *API) quote(r *http.Request) (any, error) {
 		return nil, err
 	}
 	vintage, _ := strconv.Atoi(r.FormValue("vintage")) // 0 : sans millésime
-	return a.lookup.Quote(r.Context(), code, r.FormValue("name"), vintage), nil
+	return a.lookup.Quote(r.Context(), code, Wine{Name: r.FormValue("name"), Color: r.FormValue("color"), Vintage: vintage}), nil
 }
 
 func (a *API) stats(r *http.Request) (any, error) {

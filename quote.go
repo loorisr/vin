@@ -6,6 +6,8 @@ import (
 	"log"
 	"math"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,37 +33,34 @@ func (q *Quote) failed(source string, err error) {
 }
 
 // Quote cherche le prix dans Open Prices, par code-barres, et la note dans
-// WineAPI, par nom et millésime. WineAPI sert aussi de secours pour le prix.
-func (l *Lookup) Quote(ctx context.Context, code, name string, vintage int) Quote {
+// WineAPI, par nom, couleur et millésime.
+func (l *Lookup) Quote(ctx context.Context, code string, w Wine) Quote {
 	q := Quote{Notes: []string{}}
 	var wg sync.WaitGroup
 	var shelf *shelfPrice
-	var wine *apiWine
-	var errPrice, errWine error
+	var rated *apiWine
+	var errPrice, errRating error
 	wg.Go(func() { shelf, errPrice = l.shelfPrice(ctx, code) })
-	wg.Go(func() { wine, errWine = l.findWine(ctx, name, vintage) })
+	wg.Go(func() { rated, errRating = l.findRating(ctx, w) })
 	wg.Wait()
 
 	if shelf != nil {
 		q.Price = shelf.Price
 		q.note("%s relevés en magasin le %s (Open Prices).", euros(shelf.Price), shelf.Date)
 	}
-	if wine != nil {
-		if q.Price == 0 {
-			errWine = l.priceRange(ctx, wine, &q)
+	if rated != nil {
+		q.Rating = math.Round(rated.Rating*10) / 10
+		years := "tous millésimes confondus, "
+		if rated.Vintage != 0 {
+			years = ""
 		}
-		if wine.Rating > 0 && wine.Rating <= maxRating {
-			q.Rating = math.Round(wine.Rating*10) / 10
-			q.note("%s/5 en moyenne sur %d avis pour « %s » (WineAPI).", decimal(q.Rating), wine.Count, wine.label())
-		} else if wine.Rating != 0 {
-			log.Printf("WineAPI : note %v hors de l'échelle attendue (0 à 5)", wine.Rating)
-		}
+		q.note("%s/5 en moyenne sur %d avis, %spour « %s » (WineAPI).", decimal(q.Rating), rated.Count, years, rated.label())
 	}
 	if errPrice != nil {
 		q.failed("Open Prices", errPrice)
 	}
-	if errWine != nil {
-		q.failed("WineAPI", errWine)
+	if errRating != nil {
+		q.failed("WineAPI", errRating)
 	}
 	if q.Rating == 0 && l.wineAPIKey == "" {
 		q.note("Les notes ne sont cherchées qu’avec une clé WineAPI (voir le README).")
@@ -109,17 +108,97 @@ func (l *Lookup) shelfPrice(ctx context.Context, code string) (*shelfPrice, erro
 	return nil, nil
 }
 
-/* ---------- WineAPI : notes, et prix quand il y en a ---------- */
-
-const wineAPI = "https://api.wineapi.io/wines/"
+/* ---------- WineAPI : notes des amateurs ---------- */
 
 type apiWine struct {
-	ID      string  `json:"id"`
 	Name    string  `json:"name"`
 	Winery  string  `json:"winery"`
-	Vintage int     `json:"vintage"` // 0 si absent
-	Rating  float64 `json:"averageRating"`
+	Region  string  `json:"region"`
+	Type    string  `json:"type"`
+	Vintage int     `json:"vintage"`       // 0 : tous millésimes confondus
+	Rating  float64 `json:"averageRating"` // sur 5, 0 si absente
 	Count   int     `json:"ratingsCount"`
+}
+
+var wineAPITypes = map[string]string{"rouge": "red", "rose": "rosé", "blanc": "white", "effervescent": "sparkling"}
+
+// findRating cherche la note de w, ou renvoie nil. La plupart des notes portent
+// sur une fiche commune à toutes les années : celle du bon millésime passe
+// devant si elle existe, et celle d'une autre année n'est jamais prise.
+func (l *Lookup) findRating(ctx context.Context, w Wine) (*apiWine, error) {
+	if l.wineAPIKey == "" || words(w.Name) == "" {
+		return nil, nil
+	}
+	var res struct {
+		Results []apiWine `json:"results"`
+	}
+	err := l.getJSON(ctx, "https://api.wineapi.io/wines/search?limit=50&q="+url.QueryEscape(w.Name), &res, "X-API-Key", l.wineAPIKey)
+	if err != nil {
+		return nil, err
+	}
+	var best *apiWine
+	closest := 0
+	for _, r := range res.Results {
+		if r.Rating <= 0 || r.Rating > maxRating || (r.Vintage != 0 && r.Vintage != w.Vintage) || (w.Color != "" && r.Type != wineAPITypes[w.Color]) {
+			continue
+		}
+		gap, same := r.compare(w.Name)
+		if r.Vintage == 0 {
+			gap += 1000 // après le bon millésime
+		}
+		if same && (best == nil || gap < closest) {
+			best, closest = &r, gap
+		}
+	}
+	return best, nil
+}
+
+// soft liste les mots qui ne distinguent pas deux vins à eux seuls. La couleur
+// est vérifiée à part.
+var soft = strings.Fields(words("le la les de du des en et au aux vin grand cuvée château domaine maison " +
+	"rouge rosé blanc brut AOC AOP IGP bio"))
+
+// rank est un classement, pas une cuvée. « Grand cru » seul, lui, compte :
+// « Chablis Grand Cru » n'est pas « Chablis ».
+var rank = regexp.MustCompile(`(?i)(grand )?cru classé`)
+
+// bareWords découpe un nom de vin, sans millésime ni classement.
+func bareWords(name string) []string {
+	return strings.Fields(words(rank.ReplaceAllString(noise.ReplaceAllString(name, ""), "")))
+}
+
+// compare dit si w est le vin appelé name, et combien de mots sans importance
+// les séparent. « Pavillon Rouge du Château Margaux » n'est pas « Château
+// Margaux », et « Côtes du Rhône » n'est celui de Guigal que si Guigal le signe.
+func (w apiWine) compare(name string) (gap int, same bool) {
+	minor := func(word string) bool { return len(word) == 1 || slices.Contains(soft, word) }
+	ours := bareWords(name)
+	left := slices.Clone(ours)
+	for _, word := range bareWords(w.Name) {
+		if i := slices.Index(left, word); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+			continue
+		}
+		if !minor(word) && (slices.Contains(ours, word) || !contains(words(w.Region), word)) {
+			return 0, false
+		}
+		gap++
+	}
+	for _, word := range left {
+		if contains(words(w.Winery), word) {
+			continue
+		}
+		if !minor(word) && !contains(words(w.Region), word) {
+			return 0, false
+		}
+		gap++
+	}
+	for word := range strings.FieldsSeq(words(w.Winery)) {
+		if !minor(word) && !slices.Contains(ours, word) {
+			return 0, false // le producteur n'est pas celui du nom
+		}
+	}
+	return gap, true
 }
 
 func (w apiWine) label() string {
@@ -131,55 +210,6 @@ func (w apiWine) label() string {
 		label += " " + strconv.Itoa(w.Vintage)
 	}
 	return label
-}
-
-// findWine renvoie nil si aucun résultat n'est ce vin, dans ce millésime : la
-// note d'un vin voisin ou d'une autre année serait trompeuse.
-func (l *Lookup) findWine(ctx context.Context, name string, vintage int) (*apiWine, error) {
-	if l.wineAPIKey == "" || words(name) == "" {
-		return nil, nil
-	}
-	var res struct {
-		Results []apiWine `json:"results"`
-	}
-	err := l.getJSON(ctx, wineAPI+"search?limit=50&q="+url.QueryEscape(name), &res, "X-API-Key", l.wineAPIKey)
-	if err != nil {
-		return nil, err
-	}
-	var undated *apiWine // à défaut du bon millésime : une fiche commune à toutes les années
-	for _, w := range res.Results {
-		ours, theirs := words(name), words(noise.ReplaceAllString(w.Winery+" "+w.Name, ""))
-		// L'un peut être plus détaillé que l'autre. Sans producteur, « Bordeaux »
-		// ne suffit pas à reconnaître « Bordeaux Baron de Lestac ».
-		same := contains(theirs, ours) || (w.Winery != "" && contains(ours, theirs))
-		switch {
-		case !same:
-		case vintage == 0 || w.Vintage == vintage:
-			return &w, nil
-		case w.Vintage == 0 && undated == nil:
-			undated = &w
-		}
-	}
-	return undated, nil
-}
-
-// priceRange complète q avec le milieu de la fourchette de prix de WineAPI.
-func (l *Lookup) priceRange(ctx context.Context, w *apiWine, q *Quote) error {
-	var res struct {
-		Range *struct {
-			Min      float64 `json:"min"`
-			Max      float64 `json:"max"`
-			Currency string  `json:"currency"`
-		} `json:"priceRange"`
-	}
-	if err := l.getJSON(ctx, wineAPI+url.PathEscape(w.ID), &res, "X-API-Key", l.wineAPIKey); err != nil {
-		return err
-	}
-	if r := res.Range; r != nil && r.Currency == "EUR" && r.Min > 0 && r.Max >= r.Min && r.Max <= maxPrice {
-		q.Price = math.Round((r.Min+r.Max)*50) / 100
-		q.note("Entre %s et %s pour « %s » (WineAPI).", euros(r.Min), euros(r.Max), w.label())
-	}
-	return nil
 }
 
 // contains dit si tous les mots de part figurent dans text (voir words).

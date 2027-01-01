@@ -62,9 +62,9 @@ Pour ajouter une autre année d'un vin connu, scannez-le et touchez « Ajouter u
 Les deux se saisissent à la main. « Chercher le prix et la note » remplit les champs vides quand une source connaît le vin, et indique d'où vient chaque valeur.
 
 - **Prix** : dernier prix relevé en magasin, hors promotion, dans [Open Prices](https://prices.openfoodfacts.org), à partir du code-barres. Cette base collaborative ne connaît que quelques centaines de vins, surtout de grande distribution.
-- **Note** : moyenne des avis dans [WineAPI](https://wineapi.io), à partir du nom et du millésime. Il faut une clé, gratuite pour un usage personnel (100 requêtes par jour). Le service est en bêta et ne connaît pas tous les vins. Il sert aussi de secours pour le prix.
+- **Note** : moyenne des avis dans [WineAPI](https://wineapi.io), à partir du nom, de la couleur et du millésime. Il faut une clé, gratuite pour un usage personnel (100 requêtes par jour, une par recherche).
 
-La documentation de WineAPI ne précise pas l'échelle des notes. L'application l'attend sur 5 : une note plus haute est ignorée et signalée dans les journaux.
+La plupart des notes valent pour tous les millésimes d'un vin : c'est alors indiqué. L'application n'accepte une note que si le producteur et la cuvée correspondent au nom saisi. Si rien n'est trouvé, un nom plus complet aide (« Côtes du Rhône Guigal » plutôt que « Côtes du Rhône »). WineAPI est en bêta et ne connaît pas tous les vins. Elle annonce aussi des prix, mais n'en avait pour aucun des vins essayés.
 
 Vivino n'a pas d'API publique, et celle de Wine-Searcher est payante (plusieurs centaines de dollars par mois).
 

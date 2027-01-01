@@ -127,67 +127,83 @@ func TestSuggestByCode(t *testing.T) {
 	}
 }
 
-const (
-	prices = `{"items":[
-		{"price":3.5,"currency":"EUR","price_is_discounted":true,"price_without_discount":null,"date":"2026-12-24"},
-		{"price":3.9,"currency":"EUR","price_is_discounted":true,"price_without_discount":4.4,"date":"2026-11-02"},
-		{"price":5,"currency":"EUR","price_is_discounted":false,"price_without_discount":null,"date":"2025-01-01"}]}`
-	search = `{"results":[
-		{"id":"a","name":"Bordeaux","vintage":2019,"winery":null,"averageRating":1,"ratingsCount":9},
-		{"id":"b","name":"Bordeaux Rouge","vintage":2018,"winery":"Baron de Lestac","averageRating":3.2,"ratingsCount":80},
-		{"id":"c","name":"Bordeaux Rouge","vintage":null,"winery":"Baron de Lestac","averageRating":3.44,"ratingsCount":900},
-		{"id":"d","name":"Bordeaux Rouge","vintage":2019,"winery":"Baron de Lestac","averageRating":3.66,"ratingsCount":120}]}`
-)
+const prices = `{"items":[
+	{"price":3.5,"currency":"EUR","price_is_discounted":true,"price_without_discount":null,"date":"2026-12-24"},
+	{"price":3.9,"currency":"EUR","price_is_discounted":true,"price_without_discount":4.4,"date":"2026-11-02"},
+	{"price":5,"currency":"EUR","price_is_discounted":false,"price_without_discount":null,"date":"2025-01-01"}]}`
 
-func TestQuote(t *testing.T) {
-	ctx := context.Background()
-	const code, name = "3211203433220", "Bordeaux Baron de Lestac"
-	l := fakeLookup(t, map[string]string{"product_code=" + code: prices, "/wines/search": search,
-		"/wines/b": `{"priceRange":{"min":6,"max":9.5,"currency":"EUR"}}`, "/wines/c": `{"priceRange":{"min":6,"max":9,"currency":"USD"}}`,
-		"/wines/d": `{"priceRange":null}`})
+// Réponses relevées dans WineAPI. averageRating manque quand il n'y a pas d'avis.
+const search = `{"results":[
+	{"name":"Château Margaux","vintage":2015,"type":"red","winery":"Château Margaux","region":"Margaux","ratingsCount":0},
+	{"name":"Pavillon Rouge du Château Margaux","vintage":null,"type":"red","winery":"Château Margaux","region":"Margaux","averageRating":4.5,"ratingsCount":2219},
+	{"name":"Margaux du Château Margaux","vintage":null,"type":"red","winery":"Château Margaux","region":"Margaux","averageRating":4.43,"ratingsCount":996},
+	{"name":"Margaux","vintage":null,"type":"red","winery":"Château Larruau","region":"Margaux","averageRating":4.11,"ratingsCount":311},
+	{"name":"Bordeaux Rouge","vintage":null,"type":"red","winery":"Baron Philippe de Rothschild","region":"Médoc","averageRating":3.29,"ratingsCount":1455},
+	{"name":"Baron de Lestac, Bordeaux","vintage":null,"type":"red","winery":"Baron de Lestac","region":"Bordeaux","averageRating":3.53,"ratingsCount":3585},
+	{"name":"Brut Rosé Champagne","vintage":null,"type":"sparkling","winery":"Comte de Senneval","region":"Champagne","averageRating":3.58,"ratingsCount":32},
+	{"name":"Brut Champagne","vintage":null,"type":"sparkling","winery":"Comte de Senneval","region":"Champagne","averageRating":3.49,"ratingsCount":587},
+	{"name":"Demi-Sec Champagne","vintage":null,"type":"sparkling","winery":"Comte de Senneval","region":"Champagne","averageRating":3.45,"ratingsCount":38},
+	{"name":"Brut Champagne","vintage":null,"type":"sparkling","winery":"Comtesse Lafond","region":"Champagne","averageRating":3.99,"ratingsCount":60},
+	{"name":"Côtes du Rhône","vintage":null,"type":"red","winery":"Grand Nicolet","region":"Southern Rhône","averageRating":3.84,"ratingsCount":125},
+	{"name":"Connétable Talbot Saint-Julien","vintage":null,"type":"red","winery":"Château Talbot","region":"Saint-Julien","averageRating":3.97,"ratingsCount":1681},
+	{"name":"Saint-Julien (Grand Cru Classé)","vintage":null,"type":"red","winery":"Château Talbot","region":"Saint-Julien","averageRating":4.3,"ratingsCount":5737},
+	{"name":"Chablis Grand Cru","vintage":null,"type":"white","winery":"William Fèvre","region":"Chablis","averageRating":4.3,"ratingsCount":10},
+	{"name":"Rosé","vintage":2016,"type":"rosé","winery":"La Vieille Ferme","region":"Vin de France","averageRating":3.61,"ratingsCount":3643},
+	{"name":"Le Roc des Mates Pic Saint Loup","vintage":null,"type":"red","winery":"Château de Cazeneuve","region":"Pic-Saint-Loup","averageRating":4.09,"ratingsCount":213},
+	{"name":"Le Roc des Mates Pic Saint Loup","vintage":2019,"type":"red","winery":"Château de Cazeneuve","region":"Pic-Saint-Loup","averageRating":4.2,"ratingsCount":12}]}`
+
+func TestRating(t *testing.T) {
+	l := fakeLookup(t, map[string]string{"/wines/search": search})
 	l.wineAPIKey = "secret"
 	for _, tt := range []struct {
-		code, name    string
-		vintage       int
-		price, rating float64
+		wine   Wine
+		rating float64
 	}{
-		{code, name, 2019, 4.4, 3.7}, // prix hors promotion, note du bon millésime
-		{code, name, 2015, 4.4, 3.4}, // à défaut, la fiche sans millésime
-		{"", name, 2018, 7.75, 3.2},  // prix de WineAPI
-		{"", name, 2015, 0, 3.4},     // prix en dollars ignoré
-		{"", name, 2019, 0, 3.7},
-		{code, "Bordeaux Chevalier de Landerac", 2019, 4.4, 0}, // un autre vin
-		{code, "", 2019, 4.4, 0},
+		{Wine{Name: "Bordeaux Baron de Lestac", Color: "rouge", Vintage: 2019}, 3.5},
+		{Wine{Name: "Baron de Lestac 2019"}, 3.5},
+		{Wine{Name: "Bordeaux Baron de Lestac", Color: "blanc"}, 0},
+		{Wine{Name: "Champagne brut Comte de Senneval", Color: "effervescent"}, 3.5},
+		{Wine{Name: "Champagne brut rosé Comte de Senneval", Color: "effervescent"}, 3.6},
+		{Wine{Name: "Château Margaux", Color: "rouge", Vintage: 2015}, 0}, // ni le second vin, ni le troisième
+		{Wine{Name: "Pavillon Rouge du Château Margaux", Color: "rouge"}, 4.5},
+		{Wine{Name: "Côtes du Rhône Guigal", Color: "rouge"}, 0},
+		{Wine{Name: "Côtes du Rhône", Color: "rouge"}, 0}, // producteur inconnu
+		{Wine{Name: "Château de Cazeneuve Le Roc des Mates", Color: "rouge", Vintage: 2019}, 4.2},
+		{Wine{Name: "Château de Cazeneuve Le Roc des Mates", Color: "rouge", Vintage: 2018}, 4.1},
+		{Wine{Name: "Château Talbot", Color: "rouge", Vintage: 2016}, 4.3},
+		{Wine{Name: "Château Talbot grand cru classé", Color: "rouge"}, 4.3},
+		{Wine{Name: "Chablis William Fèvre", Color: "blanc"}, 0},          // pas le grand cru
+		{Wine{Name: "La Vieille Ferme", Color: "rose", Vintage: 2023}, 0}, // note d'une autre année
+		{Wine{Name: "La Vieille Ferme rosé", Color: "rose", Vintage: 2016}, 3.6},
+		{Wine{Name: ""}, 0},
 	} {
-		q := l.Quote(ctx, tt.code, tt.name, tt.vintage)
-		if q.Price != tt.price || q.Rating != tt.rating {
+		if q := l.Quote(context.Background(), "", tt.wine); q.Rating != tt.rating {
 			t.Errorf("%+v\n  obtenu %+v", tt, q)
 		}
 	}
-	want := []string{"4,40 € relevés en magasin le 02/11/2026 (Open Prices).",
-		"3,7/5 en moyenne sur 120 avis pour « Baron de Lestac Bordeaux Rouge 2019 » (WineAPI)."}
-	if got := l.Quote(ctx, code, name, 2019).Notes; !slices.Equal(got, want) {
-		t.Errorf("origine : %q", got)
-	}
 }
 
-func TestQuoteFailures(t *testing.T) {
+func TestQuote(t *testing.T) {
 	ctx := context.Background()
-	// Une source en panne n'empêche pas l'autre de répondre.
-	l := fakeLookup(t, map[string]string{"product_code=": prices, "/wines/search": "429"})
+	lestac := Wine{Name: "Bordeaux Baron de Lestac", Color: "rouge", Vintage: 2019}
+	l := fakeLookup(t, map[string]string{"product_code=3211203433220": prices, "/wines/search": search})
 	l.wineAPIKey = "secret"
-	if q := l.Quote(ctx, "3211203433220", "Chinon", 0); q.Price != 4.4 || len(q.Notes) != 2 || !strings.Contains(q.Notes[1], "WineAPI n’a pas répondu") {
-		t.Errorf("%+v", q)
+	got := l.Quote(ctx, "3211203433220", lestac)
+	want := Quote{4.4, 3.5, []string{"4,40 € relevés en magasin le 02/11/2026 (Open Prices).", // hors promotion
+		"3,5/5 en moyenne sur 3585 avis, tous millésimes confondus, pour « Baron de Lestac, Bordeaux » (WineAPI)."}}
+	if got.Price != want.Price || got.Rating != want.Rating || !slices.Equal(got.Notes, want.Notes) {
+		t.Errorf("obtenu %+v", got)
 	}
-	// Une note sur 100 ne doit pas passer pour une note sur 5.
-	l = fakeLookup(t, map[string]string{"/wines/search": `{"results":[{"id":"a","name":"Chinon","averageRating":91}]}`, "/wines/a": "404"})
+
+	// Une source en panne n'empêche pas l'autre de répondre.
+	l = fakeLookup(t, map[string]string{"product_code=": prices, "/wines/search": "429"})
 	l.wineAPIKey = "secret"
-	if q := l.Quote(ctx, "", "Chinon", 0); q.Rating != 0 {
+	if q := l.Quote(ctx, "3211203433220", lestac); q.Price != 4.4 || len(q.Notes) != 2 || !strings.Contains(q.Notes[1], "WineAPI n’a pas répondu") {
 		t.Errorf("%+v", q)
 	}
 	// Sans clé, WineAPI n'est pas appelé.
 	l = fakeLookup(t, map[string]string{"product_code=": `{"items":[]}`})
-	if q := l.Quote(ctx, "3211203433220", "Chinon", 0); q.Price != 0 || q.Rating != 0 || len(q.Notes) != 1 {
+	if q := l.Quote(ctx, "3211203433220", lestac); q.Price != 0 || q.Rating != 0 || len(q.Notes) != 1 {
 		t.Errorf("%+v", q)
 	}
 }

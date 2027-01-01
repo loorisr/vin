@@ -410,7 +410,7 @@ async function openEditor(w) {
 
 // Ne remplit que les champs vides, et dit toujours d'où viennent les valeurs.
 $('e-quote').onclick = async () => {
-  const query = new URLSearchParams({ name: $('e-name').value, vintage: $('e-vintage').value.trim(), barcode: $('e-barcode').value });
+  const query = new URLSearchParams({ name: $('e-name').value, color: $('e-form').elements.color.value, vintage: $('e-vintage').value.trim(), barcode: $('e-barcode').value });
   $('e-quote').disabled = true;
   $('e-notes').textContent = 'Recherche…';
   try {
