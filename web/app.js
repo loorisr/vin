@@ -1,6 +1,6 @@
 import { Scanner, decodePhoto, loadDecoder } from './scanner.js';
 import { renderStats } from './stats.js';
-import { $, COLORS, button, byName, dot, el, euros, number, plural, sum } from './format.js';
+import { $, COLORS, OPINIONS, button, byName, dot, el, euros, number, plural, sum } from './format.js';
 
 const wines = new Map();
 let loaded = false;
@@ -49,7 +49,7 @@ const fullName = (w) => (w.vintage ? `${w.name} ${w.vintage}` : w.name);
 // La région n'est pas répétée si l'appellation porte le même nom.
 const origin = (w) => [...new Set([w.appellation, w.region])].filter(Boolean).join(' · ');
 
-const priceAndRating = (w) => [w.price && euros(w.price), w.rating && `★\u00a0${decimal(w.rating)}`].filter(Boolean);
+const details = (w) => [w.price && euros(w.price), w.rating && `★\u00a0${decimal(w.rating)}`, OPINIONS[w.opinion]].filter(Boolean);
 
 function setGlass(thumb, w) {
   thumb.dataset.color = w.color;
@@ -117,7 +117,7 @@ function fillRow(row, w) {
   setGlass(row.querySelector('.thumb'), w);
   row.querySelector('.name').replaceChildren(w.name, ...(w.vintage ? [' ', el('span', 'vintage', String(w.vintage))] : []));
   row.querySelector('.meta').textContent = origin(w) || COLORS[w.color];
-  row.querySelector('.extra').textContent = priceAndRating(w).join(' · ');
+  row.querySelector('.extra').textContent = details(w).join(' · ');
   row.querySelector('.qty').textContent = number.format(w.quantity);
   row.querySelector('.qty').ariaLabel = plural(w.quantity, 'bouteille');
   row.querySelector('.minus').disabled = w.quantity === 0;
@@ -132,7 +132,7 @@ function render() {
   const words = fold($('search').value).split(' ').filter(Boolean);
   const visible = inScope
     .filter((w) => (!COLORS[color] || w.color === color) && (region === null || w.region === region))
-    .filter((w) => { const text = fold(`${fullName(w)} ${origin(w)} ${COLORS[w.color]} ${w.barcode}`); return words.every((word) => text.includes(word)); })
+    .filter((w) => { const text = fold(`${fullName(w)} ${origin(w)} ${COLORS[w.color]} ${w.barcode} ${w.comment ?? ''}`); return words.every((word) => text.includes(word)); })
     .sort((a, b) => byName.compare(a.name, b.name) || a.vintage - b.vintage || a.id - b.id);
 
   const nodes = visible.map((w) => {
@@ -287,7 +287,9 @@ let current; // vin affiché
 
 function fillWine() {
   $('w-name').textContent = fullName(current);
-  $('w-facts').textContent = [COLORS[current.color], origin(current), ...priceAndRating(current)].filter(Boolean).join(' · ');
+  $('w-facts').textContent = [COLORS[current.color], origin(current), ...details(current)].filter(Boolean).join(' · ');
+  $('w-comment').textContent = current.comment ?? '';
+  $('w-comment').hidden = !current.comment;
   $('w-qty').textContent = plural(current.quantity, 'bouteille');
   setGlass($('w-thumb'), current);
   fillAmount();
@@ -357,8 +359,9 @@ $('w-edit').onclick = async () => {
 
 /* ---------- Création / modification ---------- */
 
-// Le même vin d'une autre année : le prix et la note changent avec le millésime.
-const sibling = ({ id, vintage, quantity, price, rating, ...w }) => w;
+// Le même vin d'une autre année : le prix, la note, l'avis et le commentaire
+// changent avec le millésime.
+const sibling = ({ id, vintage, quantity, price, rating, opinion, comment, ...w }) => w;
 
 let editing; // vin modifié, ou null pour une création
 let saved; // vin enregistré avant la fermeture du panneau
@@ -372,13 +375,15 @@ fetch('/appellations.json').then((res) => res.json()).then((data) => {
   }
 }).catch(() => { /* on peut toujours écrire le nom à la main */ });
 
-$('e-colors').append(...Object.entries(COLORS).map(([value, label]) => {
+function radioLabel(name, value, ...label) {
   const radio = el('input');
   radio.type = 'radio';
-  radio.name = 'color';
+  radio.name = name;
   radio.value = value;
-  return el('label', '', radio, dot(value), label);
-}));
+  return el('label', '', radio, ...label);
+}
+$('e-colors').append(...Object.entries(COLORS).map(([value, label]) => radioLabel('color', value, dot(value), label)));
+$('e-opinion').append(...[1, -1, 0].map((value) => radioLabel('opinion', value, OPINIONS[value] ?? 'Sans avis')));
 
 const options = (names) => [...new Set(names)].filter(Boolean).sort(byName.compare).map((name) => new Option(name, name));
 const knownRegions = () => [...regions, ...[...wines.values()].map((w) => w.region)];
@@ -395,6 +400,8 @@ async function openEditor(w) {
   $('e-price').value = priceText(w.price);
   $('e-rating').value = decimal(w.rating);
   $('e-notes').textContent = '';
+  $('e-form').elements.opinion.value = String(w.opinion ?? 0);
+  $('e-comment').value = w.comment ?? '';
   $('e-appellation').value = w.appellation ?? '';
   $('e-region').value = w.region ?? '';
   $('e-barcode').value = w.barcode ?? '';
@@ -467,6 +474,8 @@ $('e-form').onsubmit = async (e) => {
     barcode: $('e-barcode').value,
     price,
     rating,
+    opinion: Number(form.opinion.value),
+    comment: $('e-comment').value,
   };
   // Envoyé seulement s'il a été corrigé, pour ne pas écraser un mouvement fait
   // entre-temps depuis un autre téléphone.

@@ -126,6 +126,7 @@
     </div>
     <button type="button" class="round" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button>
   </div>
+  <p class="comment" id="w-comment" hidden></p>
   <div class="amount">
     <button type="button" class="step" id="w-less" aria-label="Diminuer"><svg><use href="#i-minus"/></svg></button>
     <input id="w-amount" inputmode="numeric" autocomplete="off" aria-label="Nombre de bouteilles à entrer ou sortir">
@@ -148,7 +149,7 @@
       <button type="button" class="round" data-close aria-label="Fermer"><svg><use href="#i-close"/></svg></button>
     </div>
     <label class="field">Nom<input id="e-name" maxlength="200" autocomplete="off" placeholder="Domaine, château, cuvée"></label>
-    <fieldset class="colors" id="e-colors"><legend>Couleur</legend></fieldset>
+    <fieldset class="choice" id="e-colors"><legend>Couleur</legend></fieldset>
     <div class="pair">
       <label class="field">Millésime<input id="e-vintage" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="facultatif"></label>
       <label class="field">Bouteilles<input id="e-quantity" inputmode="numeric" autocomplete="off"></label>
@@ -159,6 +160,8 @@
     </div>
     <button type="button" class="btn quiet wide" id="e-quote">Chercher le prix et la note</button>
     <p class="hint" id="e-notes" role="status"></p>
+    <fieldset class="choice" id="e-opinion"><legend>Mon avis</legend></fieldset>
+    <label class="field">Commentaire (facultatif)<textarea id="e-comment" rows="2" maxlength="1000" placeholder="Offert par, occasion, accord…"></textarea></label>
     <label class="field">Appellation (facultatif)<input id="e-appellation" list="e-appellations" maxlength="100" autocomplete="off" placeholder="Choisir ou écrire"></label>
     <datalist id="e-appellations"></datalist>
     <label class="field">Région (facultatif)<input id="e-region" list="e-regions" maxlength="60" autocomplete="off" placeholder="Choisir ou écrire"></label>

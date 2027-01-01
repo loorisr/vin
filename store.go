@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS movements (
 );
 CREATE INDEX IF NOT EXISTS movements_wine ON movements(wine_id, id);`
 
+// addedColumns complète la table wines, y compris celle d'une cave créée par une
+// version précédente. Chaque colonne a une valeur par défaut pour les vins déjà
+// enregistrés.
+var addedColumns = []struct{ name, definition string }{
+	{"opinion", "INTEGER NOT NULL DEFAULT 0"}, // avis personnel : 1 aimé, -1 pas aimé, 0 sans avis
+	{"comment", "TEXT NOT NULL DEFAULT ''"},
+}
+
 type Wine struct {
 	ID          int64  `json:"id"`
 	Barcode     string `json:"barcode"`
@@ -55,6 +63,9 @@ type Wine struct {
 
 	Price  float64 `json:"price"`  // euros par bouteille, 0 si inconnu
 	Rating float64 `json:"rating"` // sur 5, 0 si inconnue
+
+	Opinion int    `json:"opinion"` // avis personnel : 1 aimé, -1 pas aimé, 0 sans avis
+	Comment string `json:"comment"`
 }
 
 // WinePatch ne modifie que les champs non nil.
@@ -69,6 +80,9 @@ type WinePatch struct {
 
 	Price  *float64 `json:"price"`
 	Rating *float64 `json:"rating"`
+
+	Opinion *int    `json:"opinion"`
+	Comment *string `json:"comment"`
 }
 
 // Stat compte les bouteilles d'une couleur dans une région.
@@ -97,20 +111,40 @@ func openStore(path string) (*Store, error) {
 	}
 	// Une seule connexion : les écritures sont sérialisées, pas de SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ouverture de la base %s : %w", path, err)
 	}
 	return &Store{db}, nil
 }
 
+// migrate crée les tables, ou ajoute à une base existante ce qui lui manque.
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	for _, c := range addedColumns {
+		var exists bool
+		if err := db.QueryRow("SELECT COUNT(*) > 0 FROM pragma_table_info('wines') WHERE name = ?", c.name).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := db.Exec("ALTER TABLE wines ADD COLUMN " + c.name + " " + c.definition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 
-const selectWine = "SELECT id, barcode, name, color, region, appellation, vintage, quantity, price, rating FROM wines "
+const selectWine = "SELECT id, barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment FROM wines "
 
 func scanWine(row interface{ Scan(...any) error }) (Wine, error) {
 	var w Wine
-	err := row.Scan(&w.ID, &w.Barcode, &w.Name, &w.Color, &w.Region, &w.Appellation, &w.Vintage, &w.Quantity, &w.Price, &w.Rating)
+	err := row.Scan(&w.ID, &w.Barcode, &w.Name, &w.Color, &w.Region, &w.Appellation, &w.Vintage, &w.Quantity, &w.Price, &w.Rating, &w.Opinion, &w.Comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
 	}
@@ -150,8 +184,8 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Wine, e
 func (s *Store) Create(ctx context.Context, w Wine) (Wine, error) {
 	return s.inTx(ctx, func(tx *sql.Tx) (int64, error) {
 		res, err := tx.ExecContext(ctx,
-			"INSERT INTO wines (barcode, name, color, region, appellation, vintage, quantity, price, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating)
+			"INSERT INTO wines (barcode, name, color, region, appellation, vintage, quantity, price, rating, opinion, comment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment)
 		if err != nil {
 			return 0, duplicateErr(err)
 		}
@@ -173,8 +207,8 @@ func (s *Store) Update(ctx context.Context, id int64, patch WinePatch) (Wine, er
 		w := before
 		patch.apply(&w)
 		_, err = tx.ExecContext(ctx,
-			"UPDATE wines SET barcode = ?, name = ?, color = ?, region = ?, appellation = ?, vintage = ?, quantity = ?, price = ?, rating = ? WHERE id = ?",
-			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, id)
+			"UPDATE wines SET barcode = ?, name = ?, color = ?, region = ?, appellation = ?, vintage = ?, quantity = ?, price = ?, rating = ?, opinion = ?, comment = ? WHERE id = ?",
+			w.Barcode, w.Name, w.Color, w.Region, w.Appellation, w.Vintage, w.Quantity, w.Price, w.Rating, w.Opinion, w.Comment, id)
 		if err != nil {
 			return 0, duplicateErr(err)
 		}
@@ -308,6 +342,8 @@ func (patch WinePatch) apply(w *Wine) {
 	set(&w.Quantity, patch.Quantity)
 	set(&w.Price, patch.Price)
 	set(&w.Rating, patch.Rating)
+	set(&w.Opinion, patch.Opinion)
+	set(&w.Comment, patch.Comment)
 }
 
 func set[T any](field, value *T) {

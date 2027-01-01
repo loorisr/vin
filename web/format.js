@@ -1,6 +1,9 @@
 // Couleurs de vin, toujours dans cet ordre (voir aussi colors dans api.go).
 export const COLORS = { rouge: 'Rouge', rose: 'Rosé', blanc: 'Blanc', effervescent: 'Effervescent' };
 
+// Avis personnel, selon la valeur enregistrée (0 : sans avis).
+export const OPINIONS = { 1: '👍 Aimé', '-1': '👎 Pas aimé' };
+
 export const $ = (id) => document.getElementById(id);
 export const number = new Intl.NumberFormat('fr-FR');
 export const plural = (n, word) => `${number.format(n)}\u00a0${word}${n >= 2 ? 's' : ''}`;

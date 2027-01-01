@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,6 +140,8 @@ func TestValidation(t *testing.T) {
 		{"name": "Chinon", "color": "rouge", "barcode": "été"},
 		{"name": "Chinon", "color": "rouge", "price": -1},
 		{"name": "Chinon", "color": "rouge", "rating": 5.1},
+		{"name": "Chinon", "color": "rouge", "opinion": 2},
+		{"name": "Chinon", "color": "rouge", "comment": strings.Repeat("é", 1001)},
 		{"name": "Chinon", "color": "rouge", "inconnu": 1},
 	} {
 		a.call("POST", "/api/wines", bad, 400, nil)
@@ -152,6 +155,23 @@ func TestValidation(t *testing.T) {
 	a.call("DELETE", path, nil, 200, nil)
 	a.call("DELETE", path, nil, 404, nil)
 	a.call("PATCH", path, obj{"name": "x"}, 404, nil)
+}
+
+func TestOpinionAndComment(t *testing.T) {
+	a := newApp(t)
+	w := a.create(obj{"name": "Chinon", "color": "rouge", "opinion": 1, "comment": " Offert par Paul\npour Noël  "})
+	if w.Opinion != 1 || w.Comment != "Offert par Paul\npour Noël" {
+		t.Errorf("création : %+v", w)
+	}
+	path := fmt.Sprintf("/api/wines/%d", w.ID)
+	a.call("PATCH", path, obj{"opinion": -1}, 200, &w)
+	if w.Opinion != -1 || w.Comment != "Offert par Paul\npour Noël" {
+		t.Errorf("modification de l'avis : %+v", w)
+	}
+	a.call("PATCH", path, obj{"opinion": 0, "comment": ""}, 200, &w)
+	if w.Opinion != 0 || w.Comment != "" {
+		t.Errorf("effacement : %+v", w)
+	}
 }
 
 // Un code-barres peut servir à plusieurs millésimes, mais pas deux fois au même.
@@ -221,6 +241,32 @@ func TestReopen(t *testing.T) {
 			t.Errorf("ouverture %d : %d vins", i+1, len(list))
 		}
 		s.Close()
+	}
+}
+
+// Une cave créée avant l'avis et le commentaire garde ses vins.
+func TestUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cave.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schema + `
+INSERT INTO wines (barcode, name, color, region, appellation, vintage, quantity, price, rating)
+VALUES ('', 'Chinon', 'rouge', 'Loire', '', 2020, 3, 8.5, 3.8)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := openStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	list, err := s.List(context.Background())
+	want := Wine{ID: 1, Name: "Chinon", Color: "rouge", Region: "Loire", Vintage: 2020, Quantity: 3, Price: 8.5, Rating: 3.8}
+	if err != nil || len(list) != 1 || list[0] != want {
+		t.Errorf("après mise à jour : %+v, %v", list, err)
 	}
 }
 

@@ -4,6 +4,7 @@ Application pour suivre les bouteilles de sa cave à vin, depuis un téléphone.
 
 - **Entrées et sorties** en scannant le code-barres, ou à la main avec les boutons − et + de la liste. Un mouvement s'annule d'une touche.
 - **Fiche** : nom, couleur, millésime, appellation, région, prix, note et code-barres.
+- **Avis personnel** : aimé ou pas aimé, et un commentaire libre (qui a offert la bouteille, par exemple). La recherche porte aussi sur les commentaires.
 - **Préremplissage** du nom, de la couleur, de l'appellation et de la région après un scan, grâce à [Open Food Facts](https://fr.openfoodfacts.org).
 - **Statistiques** par couleur et par région : ce qui est en cave et sa valeur, ou ce qui en est sorti depuis un an.
 - **PWA** installable sur Android et iPhone. Hors ligne, les dernières quantités restent consultables.

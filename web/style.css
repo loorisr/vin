@@ -49,7 +49,7 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 body:has(dialog[open]) { overflow: hidden; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button, label.btn { cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--in); outline-offset: 2px; }
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -80,11 +80,12 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .round { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--line); flex: none; }
 .step { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--bg); flex: none; }
 
-input:not([type=file], [type=radio]) {
+input:not([type=file], [type=radio]), textarea {
   width: 100%; min-height: 48px; padding: 0 14px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--card);
 }
-input::placeholder { color: var(--muted); opacity: 1; }
+textarea { display: block; padding-block: 11px; resize: vertical; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 .chips { display: flex; gap: 8px; margin: 12px -16px; padding-inline: 16px; overflow-x: auto; scrollbar-width: none; }
 .chips + .chips { margin-top: -4px; }
@@ -160,6 +161,8 @@ h2 { font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
 .facts, .stock { color: var(--muted); margin-top: 4px; }
 .stock b { color: var(--ink); font-size: 1.3rem; }
 
+.comment { margin-bottom: 18px; white-space: pre-line; overflow-wrap: anywhere; }
+
 .amount { display: flex; gap: 10px; }
 .amount .step { width: 64px; height: 64px; }
 .amount input { min-height: 64px; text-align: center; font-size: 1.8rem; font-weight: 750; min-width: 0; }
@@ -170,20 +173,20 @@ h2 { font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
 #c-list button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 8px 14px; margin-bottom: 8px; border: 0; border-radius: 12px; background: var(--bg); text-align: left; }
 #c-list small { color: var(--muted); font-size: .9rem; white-space: nowrap; }
 
-input[type=file], .colors input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+input[type=file], .choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 label:has(input[type=file]:focus-visible) { outline: 3px solid var(--in); outline-offset: 2px; }
 .field { display: block; margin-bottom: 14px; font-weight: 600; font-size: .95rem; }
-.field input { margin-top: 4px; font-weight: 400; font-size: 1rem; }
+.field :is(input, textarea) { margin-top: 4px; font-weight: 400; font-size: 1rem; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .with-button { display: flex; gap: 8px; align-items: flex-end; }
 .with-button input { flex: 1; min-width: 0; }
 .with-button .step { width: 48px; height: 48px; }
 .hint { color: var(--muted); font-size: .9rem; margin: 6px 0 14px; white-space: pre-line; }
-.colors { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
-.colors legend { padding: 0; margin-bottom: 4px; font-weight: 600; font-size: .95rem; }
-.colors label { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 22px; cursor: pointer; }
-.colors label:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 650; }
-.colors label:has(:focus-visible) { outline: 3px solid var(--in); outline-offset: 2px; }
+.choice { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
+.choice legend { padding: 0; margin-bottom: 4px; font-weight: 600; font-size: .95rem; }
+.choice label { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 22px; cursor: pointer; }
+.choice label:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 650; }
+.choice label:has(:focus-visible) { outline: 3px solid var(--in); outline-offset: 2px; }
 
 /* Scanner : toujours sombre, par-dessus l'image de la caméra */
 #scanner { width: 100%; height: 100dvh; max-width: none; max-height: none; background: #000; color: #fff; overflow: hidden; }

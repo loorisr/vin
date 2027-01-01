@@ -18,6 +18,7 @@ const (
 	maxQuantity = 100_000
 	maxPrice    = 100_000
 	maxRating   = 5
+	maxComment  = 1000 // caractères, comme dans index.html
 )
 
 // colors, dans le même ordre que COLORS dans format.js.
@@ -222,6 +223,14 @@ func (patch *WinePatch) normalize() error {
 	if n := patch.Rating; n != nil {
 		if *n = math.Round(*n*10) / 10; *n < 0 || *n > maxRating {
 			return badRequest("la note va de 0 à 5")
+		}
+	}
+	if o := patch.Opinion; o != nil && (*o < -1 || *o > 1) {
+		return badRequest("avis invalide")
+	}
+	if c := patch.Comment; c != nil { // les retours à la ligne sont gardés
+		if *c = strings.TrimSpace(*c); utf8.RuneCountInString(*c) > maxComment {
+			return badRequest("commentaire trop long (1000 caractères maximum)")
 		}
 	}
 	if patch.Barcode != nil {
